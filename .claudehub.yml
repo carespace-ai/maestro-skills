@@ -14,6 +14,11 @@ skills:
     prompt: "/pr-auto-review"
     max_turns: 40
 
+  - name: pr-deep-review
+    description: "Event-driven deep PR code review for carespace-admin and carespace-ui — full git checkout at HEAD_SHA, area-specific reviewer rules (backend/frontend), bundled domain skills (HIPAA, NestJS, Prisma, API design, React, AntD, security, tests), binary PASS/FAIL verdict, and deterministic contract + ADR severity floor gate. Triggered by a GitHub pull_request / issue_comment webhook."
+    prompt: "/pr-deep-review"
+    max_turns: 60
+
   - name: carespace-security-auditor
     description: "Security vulnerability detection — HIPAA, OWASP Top 10, Azure, NestJS/Prisma/React/Flutter"
     prompt: "/carespace-security-auditor"
