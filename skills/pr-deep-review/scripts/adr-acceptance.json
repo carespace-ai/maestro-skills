@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "Quem pode aceitar um ADR (ADR-0003, carespace-admin#1308).",
+    "O nome do decisor vem do campo '**Deciders**:' do proprio ADR no head da PR;",
+    "aqui fica so o mapa nome -> login GitHub. Nome sem mapeamento = fail closed.",
+    "Cuidado: a unica identidade do Fabiano no org carespace-ai e 'fabiano-carespace',",
+    "a MESMA que a automacao usa (FabianoFGomes nao e membro do org). Por isso o gate",
+    "nao distingue por login: a integridade depende da regra 'nenhum cron posta",
+    "comentario ADR-' nos templates de cron.",
+    "ADR-0014 (carespace-admin#1420): o decisor tambem aceita sendo o AUTOR da PR ou",
+    "aprovando o head atual; o review do Fabiano conta, automatico ou nao. O comentario",
+    "'ADR-NNNN accepted' continua valendo."
+  ],
+  "defaults": {
+    "adr_dir": "docs/adr",
+    "decider_logins": {
+      "Willian Schaitel": "willian-carespace",
+      "Fabiano Gomes": "fabiano-carespace"
+    }
+  },
+  "repos": {
+    "carespace-ai/carespace-admin": {
+      "adr_dir": "docs/adr"
+    }
+  }
+}
