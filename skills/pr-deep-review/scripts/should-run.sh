@@ -198,11 +198,6 @@ if action not in ("opened", "reopened", "ready_for_review", "synchronize", "rere
 if pr.get("draft"):
     skip("PR is a draft")
 
-if (head_ref.startswith("release-please--")
-        or any(l.startswith("autorelease:") for l in labels)
-        or author.lower().startswith("release-please")):
-    skip("release-please PR")
-
 if author.lower() == bot.lower():
     skip("PR authored by the reviewing bot (GitHub forbids self-approval)")
 if re.search(r"\[bot\]$|^dependabot|^renovate", author, re.I):

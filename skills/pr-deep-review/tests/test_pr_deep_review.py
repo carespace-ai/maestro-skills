@@ -88,6 +88,17 @@ class TestPrDeepReview(unittest.TestCase):
         })
         self.assertEqual(parse_kv(res_draft.stdout)["DECISION"], "SKIP")
 
+    def test_runs_for_release_please_prs(self):
+        payload = json.loads(self._payload("carespace-ai/carespace-ui"))
+        payload["pull_request"]["head"]["ref"] = "release-please--branches--master--components--carespace-ui"
+        payload["pull_request"]["labels"] = [{"name": "autorelease: pending"}]
+        res = run_cmd(["bash", str(SCRIPTS / "should-run.sh")], {
+            **self.base_env, "CLAUDEHUB_INPUT_KWARGS": json.dumps(payload),
+        })
+        kv = parse_kv(res.stdout)
+        self.assertEqual(kv["DECISION"], "RUN")
+        self.assertEqual(kv["REVIEW_AREA"], "frontend")
+
     def test_skips_duplicate_commit_id(self):
         self.reviews_file.write_text(json.dumps([
             {"user": {"login": "maestro-review[bot]"}, "state": "COMMENTED", "commit_id": "abc1234", "body": "## VERDICT: PASS"}
