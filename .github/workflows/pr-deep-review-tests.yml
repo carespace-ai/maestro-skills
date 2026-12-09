@@ -1,0 +1,40 @@
+name: pr-deep-review tests
+
+# The skill's own checks: guard, checkout and post gates, run against stubs and a
+# local git remote. No network and no token are needed, so nothing here can post
+# a review. merge-state.py is shared with pr-auto-review and must stay identical.
+
+on:
+  pull_request:
+    paths:
+      - "skills/pr-deep-review/**"
+      - "skills/pr-auto-review/scripts/merge-state.py"
+      - ".github/workflows/pr-deep-review-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "skills/pr-deep-review/**"
+      - "skills/pr-auto-review/scripts/merge-state.py"
+      - ".github/workflows/pr-deep-review-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-deep-review-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: skills/pr-deep-review
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Script tests
+        run: python3 tests/test_pr_deep_review.py -v

@@ -56,6 +56,30 @@ P="$(PRR_CI_IGNORE='^preview' ci '{"check_runs":[{"name":"preview deploy","statu
 P="$(ci '{"check_runs":[{"name":"old","status":"completed","conclusion":"cancelled"}],"statuses":[{"context":"deploy","state":"error"}]}')"
 [ "$(echo "$P" | field event)" = COMMENT ] || fail "commit status error must hold"; pass "legacy status error → COMMENT"
 
+# ── Merge gate: an approve needs a PR that merges into its base as the base is now
+merge() { echo "$1" > "$T/pr-state.json"; PRR_MERGE_WAIT=0 PRR_PR_STATE_FILE="$T/pr-state.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 $SHA "${2:-APPROVE}" "$T/body.md"; }
+# carespace-admin#1562: the webhook payload already said mergeable=false / dirty
+P="$(merge '{"state":"open","mergeable":false,"mergeable_state":"dirty","base":{"ref":"master"}}')"
+[ "$(echo "$P" | field event)" = COMMENT ] || fail "conflicting PR must not approve"; pass "conflict → COMMENT"
+echo "$P" | field body | grep -q "verdict=APPROVE held=conflict" || fail "conflict marker"; pass "conflict marker"
+echo "$P" | field body | grep -q 'has conflicts with `master`' || fail "conflict note names the base"; pass "conflict note names the base"
+P="$(merge '{"state":"open","mergeable":null,"mergeable_state":"unknown","base":{"ref":"master"}}')"
+[ "$(echo "$P" | field event)" = COMMENT ] || fail "unknown mergeability must not approve"; pass "mergeable still null → COMMENT"
+echo "$P" | field body | grep -q "verdict=APPROVE held=mergeable-unknown" || fail "unknown marker"; pass "unknown marker"
+P="$(merge 'gh: HTTP 502')"
+[ "$(echo "$P" | field event)" = COMMENT ] || fail "unreadable PR must not approve"; pass "PR state unreadable → COMMENT (fails closed)"
+P="$(merge '{"state":"open","mergeable":true,"mergeable_state":"clean","base":{"ref":"master"}}')"
+[ "$(echo "$P" | field event)" = APPROVE ] || fail "mergeable PR approves"; pass "mergeable → APPROVE"
+echo "$P" | field body | grep -q "held=" && fail "mergeable PR must not be marked held"; pass "mergeable → no hold marker"
+P="$(merge '{"state":"open","mergeable":true,"mergeable_state":"unstable","base":{"ref":"master"}}')"
+[ "$(echo "$P" | field event)" = APPROVE ] || fail "unstable (CI) is the CI gate's call"; pass "mergeable_state=unstable → left to the CI gate"
+P="$(merge '{"state":"open","mergeable":false,"mergeable_state":"dirty"}' REQUEST_CHANGES)"
+[ "$(echo "$P" | field event)" = REQUEST_CHANGES ] || fail "a block on a conflicting PR still blocks"; pass "conflict never softens a block"
+H2="$(mktemp -d)"; cp "$T/body.md" "$H2/body.md"; printf 'DIFF_STATUS=ok\nHUMAN_FILES=1\n' > "$H2/status.env"
+echo '{"state":"open","mergeable":false,"mergeable_state":"dirty"}' > "$H2/pr-state.json"
+P="$(PRR_MERGE_WAIT=0 PRR_PR_STATE_FILE="$H2/pr-state.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 $SHA APPROVE "$H2/body.md")"
+echo "$P" | field body | grep -q "held=conflict" || fail "conflict outranks the human hold in the marker"; pass "conflict outranks the human hold"
+
 # ── Human-only paths: the bot's findings go out, the approve does not
 H="$(mktemp -d)"; cp "$T/body.md" "$H/body.md"
 printf 'DIFF_STATUS=ok\nHUMAN_FILES=2\n' > "$H/status.env"

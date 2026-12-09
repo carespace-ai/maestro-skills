@@ -80,7 +80,7 @@ fi
 exit 0
 SH
 chmod +x "$OLDGH/gh"
-OUT="$(PATH="$OLDGH:$PATH" PRR_DIR="$OLDGH/run" HEAD_SHA=abc bash "$SCRIPTS/fetch-context.sh" o/r 7 base123 bot 2>&1)"; RC=$?
+OUT="$(PATH="$OLDGH:$PATH" PRR_DIR="$OLDGH/run" PRR_MERGE_WAIT=0 HEAD_SHA=abc bash "$SCRIPTS/fetch-context.sh" o/r 7 base123 bot 2>&1)"; RC=$?
 echo "$OUT" | grep -q 'ERROR=cannot read PR' && fail "fetch-context asks gh pr view for a field old gh does not know (got: $OUT)"
 [ -s "$OLDGH/run/pr.json" ] || fail "pr.json staged with an old gh (rc=$RC, got: $OUT)"
 [ -e "$OLDGH/run/linked-issues.md" ] || fail "a failing linked-issue lookup must not stop staging"

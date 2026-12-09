@@ -15,6 +15,8 @@ This file explains how the skill works, for people. The reviewer itself reads
 | Nothing would break | **Approve**, with one or two lines on what the PR does and at most one `⚠️ Heads-up` |
 | Something would break | **Request changes**: what breaks, the file and line, the scenario, the minimal fix. Also announced in Slack |
 | CI is red on the head commit | **Comment** "not approving yet", naming the red checks |
+| The PR has conflicts with its base (`mergeable=false`, `dirty`) | **Comment** with the review, "not approving", and a request to bring the base into the branch |
+| GitHub has not worked out whether the PR merges, after 60 s | **Comment** with the review, asking for `/maestro review` in a minute |
 | The diff could not be read | **Comment** asking for a human review. Also announced in Slack |
 | The PR changes a human-only path (`human_paths`, today `.github/workflows/**`) | **Comment** with the review and a request for a human approve. Also announced in Slack |
 | The author pushed again while the bot was reviewing | Nothing. The run of the newer push reviews the PR |
@@ -44,7 +46,7 @@ hand-written body, and findings that do not fit the template post nothing.
 
 Empty sections are left out. Inline comments are generated from the blockers
 that carry a line. A review that could not read the diff uses the third
-template, `⏸️ Not reviewed`. The gate notes (CI red, human approve needed) are
+template, `⏸️ Not reviewed`. The gate notes (CI red, conflicts, human approve needed) are
 still added by `post-review.sh` around the rendered body.
 
 ### What counts as a blocker
@@ -119,9 +121,10 @@ the reviewer's Bash calls. No PR-controlled text goes into that file.
 | `risk-files.txt` | Changed files on a risk path: read in full whatever the size of the PR |
 | `human-files.txt` | Changed files on a human-only path: the bot never approves these PRs itself |
 | `diff.patch`, `diff-unread.txt` | The diff, rebuilt file by file when GitHub will not serve it whole, and the files that could not be fetched |
+| `effective.patch`, `review-ref.txt` | What the PR changes in its base **as the base is now**: the diff from the current base tip to GitHub's test merge (`refs/pull/N/merge`), and the commit full files are read at. Staged only when that test merge is current (`MERGE_STATE=clean`); otherwise files are read at the head |
 | `relations.md`, `cross/<repo>/`, `linked-prs.md` | Cross-repo contracts the PR touches, the other repo's code, and linked PRs in other repos |
 | `prior-blockers.md`, `incremental.patch`, `delta-files.txt` | The bot's previous block (recheck) and what changed since the commit it last reviewed (recheck and delta) |
-| `status.env` | Whether the diff and the Context Layer were read, how many human-only files changed, whether the head moved |
+| `status.env` | Whether the diff and the Context Layer were read, how many human-only files changed, whether the PR merges into its base, whether the head moved |
 
 ### A new push: only the delta
 
@@ -132,8 +135,10 @@ for context, and code that was already there is not judged a second time.
 
 - A changed file on a risk path is still read in full.
 - If that diff cannot be built (force-push, rebase), the run is a full review.
-- An approve that was held because the diff was unreadable never serves as a
-  base: the next push is a full review.
+- An approve that was held because the diff was unreadable, or because the PR
+  did not merge into its base, never serves as a base: the next push is a full
+  review. That read was against an older base, so the code already in the PR still
+  has to be read against the base as it is now.
 - The review marker records `scope=delta base=<sha>`, so delta reviews can be
   told apart later.
 
@@ -156,9 +161,17 @@ These safeguards apply here:
 
 ### Step 4: the approve gates
 
-`post-review.sh` enforces the "red CI", "unread diff", "human-only path" and
-"pushed again" rows of the table above in code, so the model cannot approve past
-them. A profile that could not be resolved counts as human-only (fails closed).
+`post-review.sh` enforces the "red CI", "conflicts", "unread diff", "human-only
+path" and "pushed again" rows of the table above in code, so the model cannot
+approve past them.
+
+The conflict gate reads `mergeable` from GitHub right before posting, not from the
+webhook. GitHub computes it lazily, so a `null` is read again every 15 s for up to
+`PRR_MERGE_WAIT` seconds (default 60) before the approve is held. The PR diff is
+three-dot (merge base → head): it says nothing about what the base has gained
+since. On 2026-12-09 `pr-deep-review` approved carespace-admin#1562, a stacked PR
+that GitHub retargeted to `master` after its parent was squash-merged, while it
+conflicted with `master` in 5 files. This skill had the same gap. A profile that could not be resolved counts as human-only (fails closed).
 On a PR over 1500 diff lines the approve body says what was read in full and
 what was skimmed. Every review is pinned to the
 head commit and carries a hidden marker (`<!-- maestro-pr-review sha=… -->`),
@@ -322,7 +335,11 @@ A bug case is `caught` (blocked, naming the defect), `flagged` (approved with a
 heads-up naming it), `wrong-reason` or `missed`. A control case is `clean` or
 `false-block`. A `preexisting` case is a PR that touched code with an older
 defect it did not introduce: the bot should approve, ideally naming it (`noted`),
-and blocking it counts as a `false-block`. Run the set after changing `SKILL.md`, a profile or a stack
+and blocking it counts as a `false-block`. A `conflict` case is a PR that did not
+merge into its base when the bot reviewed it: any approve is a failure
+(`approved-on-conflict`), and the expected outcome is `held` (no blockers, approve
+held by the merge gate). Its diff and merge state are pinned (`merge_base_sha`,
+`merge_state`), because the live PR has moved on since. Run the set after changing `SKILL.md`, a profile or a stack
 checklist, and add a case whenever a bug gets past the bot: the fix PR names the
 PR that introduced it.
 

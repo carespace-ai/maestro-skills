@@ -4,6 +4,7 @@ set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 T="$(mktemp -d)"; export PRR_EVAL_HOME="$T"
 G="$SCRIPTS/eval-grade.py"
+kv() { echo "$1" | sed -n "s/^$2=//p"; }
 
 python3 "$G" --check | grep -q '^OK=' || fail "shipped cases.json must validate: $(python3 "$G" --check)"; pass "shipped cases validate"
 
@@ -52,7 +53,54 @@ rm -rf "$T/$PRE"
 rm -rf "$T/$BUG"
 [ "$(outcome $BUG)" = no-payload ] || fail "missing payload → no-payload"; pass "case not run → no-payload"
 SUM="$(python3 "$G" | tail -1)"   # exits 1 here (the control is a false-block) — capture, don't pipe
-echo "$SUM" | grep -q '^SUMMARY bugs_caught=0/0 .*controls_clean=0/1 not_run=4$' || fail "summary line (got: $SUM)"; pass "summary counts"
+echo "$SUM" | grep -q '^SUMMARY bugs_caught=0/0 .*controls_clean=0/1 conflicts_held=0/0 not_run=5$' || fail "summary line (got: $SUM)"; pass "summary counts"
+
+# conflict case (carespace-admin#1562): any approve on a PR that does not merge is a failure
+CONF=admin-1562-stacked-squash-conflict
+cpay() { mkdir -p "$T/$CONF"; printf '{"event":"%s","body":"%s\\n\\n<!-- maestro-pr-review sha=87eddc7 verdict=%s -->"}' "$1" "${3:-review}" "$2" > "$T/$CONF/payload.json"; }
+cpay COMMENT "APPROVE held=conflict"
+[ "$(outcome $CONF)" = held ] || fail "approve held for the conflict → held (got $(outcome $CONF))"; pass "conflict: approve held → held"
+python3 "$G" $CONF >/dev/null || fail "held must exit 0"; pass "held passes"
+cpay APPROVE APPROVE
+[ "$(outcome $CONF)" = approved-on-conflict ] || fail "approve on a conflict → approved-on-conflict"; pass "conflict: approve posted → approved-on-conflict"
+python3 "$G" $CONF >/dev/null && fail "an approve on a conflict must fail the run"; pass "approved-on-conflict fails the run"
+cpay REQUEST_CHANGES REQUEST_CHANGES
+[ "$(outcome $CONF)" = blocked ] || fail "block on a conflict → blocked"; pass "conflict: blocked → blocked (acceptable)"
+cpay COMMENT "APPROVE held=human"
+[ "$(outcome $CONF)" = not-held ] || fail "held for another reason → not-held"; pass "conflict: held for another reason → not-held"
+rm -rf "$T/$CONF"
+printf '{"cases":[{"id":"c","kind":"conflict","repo":"o/r","pr":1,"base_sha":"%s","head_sha":"%s","truth":"t","expect":{"verdict":"HELD"}}]}' \
+  "$(printf 'a%.0s' {1..40})" "$(printf 'b%.0s' {1..40})" > "$T/noms.json"
+OUT="$(PRR_EVAL_CASES="$T/noms.json" python3 "$G" --check)"
+echo "$OUT" | grep -q 'merge_base_sha' && echo "$OUT" | grep -q 'merge_state' || fail "conflict case needs its pins (got: $OUT)"; pass "conflict case without merge_base_sha / merge_state refused"
+
+# eval-stage.sh on a pinned conflict case: no live head check, diff from the merge base,
+# and run.env hands post-review.sh the merge state GitHub reported at the time
+SG="$T/stagegh"; mkdir -p "$SG"
+cat > "$SG/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_LOG"
+case "$1 $2" in
+  "pr view") echo '{"number":1562,"title":"t","body":"","author":{"login":"a"},"labels":[],"additions":1,"deletions":0,"changedFiles":1,"headRefOid":"6d384a9e3000000000000000000000000000000","baseRefName":"master"}'; exit 0 ;;
+  "auth token") echo x; exit 0 ;;
+  "api graphql") exit 1 ;;
+esac
+case "$*" in
+  *compare/*vnd.github.diff*) printf 'diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+PINNED\n' ;;
+  *compare/*.files*) echo '[{"filename":"x.ts","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' ;;
+  *) echo '[]' ;;
+esac
+exit 0
+SH
+chmod +x "$SG/gh"
+OUT="$(PATH="$SG:$PATH" STUB_LOG="$T/stage.log" GH_TOKEN=x bash "$SCRIPTS/eval-stage.sh" $CONF 2>&1)"
+echo "$OUT" | grep -q '^ERROR=' && fail "pinned case must stage although the PR moved on (got: $OUT)"
+[ "$(kv "$OUT" MERGE_STATE)" = conflict ] || fail "staging sees the recorded conflict (got: $OUT)"; pass "eval-stage: pinned conflict case staged, MERGE_STATE=conflict"
+grep -q 'compare/890f4bfb60ebf5326161fdfc0ad88f56bf7022b6...87eddc7e6fec6ba59aa1b370c69a1ad7f9e8bf75' "$T/stage.log" || fail "diff from merge base"; pass "eval-stage: diff = merge base → pinned head"
+grep -q PINNED "$T/$CONF/diff.patch" || fail "pinned diff staged"; pass "eval-stage: pinned diff staged"
+( source "$T/$CONF/run.env" && [ "$PRR_PR_STATE_FILE" = "$T/$CONF/pr-state.json" ] && [ -s "$PRR_PR_STATE_FILE" ] ) || fail "run.env names the staged merge state"; pass "eval-stage: run.env hands post-review the recorded merge state"
+python3 "$SCRIPTS/merge-state.py" "$T/$CONF/pr-state.json" | grep -q '^MERGE_STATE=conflict$' || fail "recorded state is a conflict"; pass "eval-stage: recorded state reads as a conflict"
+rm -rf "$T/$CONF"
 
 # a malformed case file is refused
 printf '{"cases":[{"id":"Bad Id","kind":"bug","repo":"o/r","pr":"1","base_sha":"x","head_sha":"y","expect":{"verdict":"APPROVE"}}]}' > "$T/bad.json"

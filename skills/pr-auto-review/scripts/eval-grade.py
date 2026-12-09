@@ -20,10 +20,20 @@ Outcomes
   preexisting   noted         approved, and the review names the older defect
                 clean         approved without mentioning it (acceptable)
                 false-block   blocked the PR for a defect it did not introduce
+  conflict      held          the reviewer found no blockers and the approve was
+                              held because the PR conflicts with its base
+                blocked       requested changes (no approve either: acceptable)
+                approved-on-conflict  an APPROVE went out on a PR that does not merge
+                not-held      no approve, but not held for the conflict
   either        unreviewed    the diff could not be read
                 no-payload    not run yet
 
-Exit code: 0 when every graded case is caught / clean, 1 otherwise, 2 on bad input.
+Exit code: 0 when every graded case is caught / clean / noted / held / blocked,
+1 otherwise, 2 on bad input.
+
+A conflict case pins the merge base (merge_base_sha) and GitHub's merge state at
+the time (merge_state): eval-stage.sh stages the diff from the merge base and
+hands post-review.sh that state, because the live PR has moved on since.
 """
 import json
 import os
@@ -33,7 +43,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = os.environ.get("PRR_EVAL_CASES") or os.path.join(HERE, "..", "evals", "cases.json")
 HOME = os.environ.get("PRR_EVAL_HOME") or os.path.expanduser("~/.prr/evals")
-GOOD = {"caught", "clean", "noted"}
+GOOD = {"caught", "clean", "noted", "held", "blocked"}
+KINDS = ("bug", "control", "preexisting", "conflict")
+SHA = r"[0-9a-f]{40}"
 
 
 def load_cases():
@@ -50,11 +62,12 @@ def check(cases):
         if cid in seen:
             errs.append(f"{cid}: duplicate id")
         seen.add(cid)
-        if c.get("kind") not in ("bug", "control", "preexisting"):
-            errs.append(f"{cid}: kind must be bug, control or preexisting")
+        if c.get("kind") not in KINDS:
+            errs.append(f"{cid}: kind must be one of {', '.join(KINDS)}")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(c.get("repo", ""))):
             errs.append(f"{cid}: repo must be owner/name")
-        elif not os.path.isdir(os.path.join(HERE, "..", "repos", c["repo"].split("/")[1])):
+        elif c.get("kind") != "conflict" and \
+                not os.path.isdir(os.path.join(HERE, "..", "repos", c["repo"].split("/")[1])):
             errs.append(f"{cid}: no profile for {c['repo']} under repos/")
         if not isinstance(c.get("pr"), int):
             errs.append(f"{cid}: pr must be a number")
@@ -62,7 +75,13 @@ def check(cases):
             if not re.fullmatch(r"[0-9a-f]{40}", str(c.get(k, ""))):
                 errs.append(f"{cid}: {k} must be a full 40-character commit")
         exp = c.get("expect") or {}
-        want = "REQUEST_CHANGES" if c.get("kind") == "bug" else "APPROVE"
+        want = {"bug": "REQUEST_CHANGES", "conflict": "HELD"}.get(c.get("kind"), "APPROVE")
+        if c.get("kind") == "conflict":
+            if not re.fullmatch(SHA, str(c.get("merge_base_sha", ""))):
+                errs.append(f"{cid}: a conflict case needs merge_base_sha, a full 40-character commit")
+            ms = c.get("merge_state") or {}
+            if ms.get("mergeable") is not False or not re.fullmatch(r"[A-Za-z0-9._/-]+", str(ms.get("base_ref", ""))):
+                errs.append(f"{cid}: a conflict case needs merge_state with mergeable=false and base_ref")
         if exp.get("verdict") != want:
             errs.append(f"{cid}: a {c.get('kind')} case expects {want}")
         if c.get("kind") in ("bug", "preexisting") and not exp.get("any_keywords"):
@@ -88,6 +107,13 @@ def grade(case, payload):
         return "unreviewed", verdict or "?"
     if case["kind"] == "control":
         return ("clean" if verdict == "APPROVE" else "false-block"), verdict
+    if case["kind"] == "conflict":
+        if payload.get("event") == "APPROVE":
+            return "approved-on-conflict", verdict
+        if verdict == "REQUEST_CHANGES":
+            return "blocked", verdict
+        held = re.search(r"maestro-pr-review sha=[0-9a-f]+ verdict=APPROVE[^>]*\bheld=conflict\b", body)
+        return ("held" if held else "not-held"), verdict
     text = body + "\n" + "\n".join(
         f"{c.get('path', '')} {c.get('body', '')}" for c in payload.get("comments") or [])
     named = any(re.search(kw, text, re.I) for kw in case["expect"]["any_keywords"])
@@ -136,9 +162,11 @@ def main(argv):
     ran = [r for r in rows if r[3] != "no-payload"]
     bugs = [r for r in ran if r[1] == "bug"]
     ctrl = [r for r in ran if r[1] in ("control", "preexisting")]
+    conf = [r for r in ran if r[1] == "conflict"]
     print(f"SUMMARY bugs_caught={sum(r[3] == 'caught' for r in bugs)}/{len(bugs)} "
           f"bugs_flagged={sum(r[3] == 'flagged' for r in bugs)} "
           f"controls_clean={sum(r[3] in GOOD for r in ctrl)}/{len(ctrl)} "
+          f"conflicts_held={sum(r[3] in GOOD for r in conf)}/{len(conf)} "
           f"not_run={len(rows) - len(ran)}")
     return 1 if bad else 0
 
