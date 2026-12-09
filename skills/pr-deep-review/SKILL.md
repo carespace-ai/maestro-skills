@@ -1,12 +1,12 @@
 ---
 name: pr-deep-review
-description: Event-driven deep PR code review for carespace-admin and carespace-ui — full git checkout at HEAD_SHA, area-specific reviewer persona (backend/frontend), bundled domain skills (HIPAA, NestJS, Prisma, API design, React, AntD, security, tests), strict binary PASS/FAIL verdict, and deterministic contract + ADR severity floor gate. Triggered by a GitHub pull_request / issue_comment webhook via Maestro.
+description: Event-driven deep PR code review for carespace-admin and carespace-ui — full git checkout (at the test merge into the current base when GitHub has one, else at HEAD_SHA), area-specific reviewer persona (backend/frontend), bundled domain skills (HIPAA, NestJS, Prisma, API design, React, AntD, security, tests), strict binary PASS/FAIL verdict, and deterministic contract + ADR severity floor gate. Triggered by a GitHub pull_request / issue_comment webhook via Maestro.
 allowed-tools: Read, Write, Bash, Glob, Grep
 ---
 
 # PR Deep Review — Full-Checkout Multi-Skill Code Review
 
-**Role:** Senior code reviewer applying CareSpace's full local review bar (`carespace-admin` backend and `carespace-ui` frontend) on every PR webhook event. Unlike lightweight auto-approve reviews, this skill checks out the real repository at `HEAD_SHA`, applies area-specific reviewer rules and bundled domain skills, and enforces a strict deterministic contract before publishing.
+**Role:** Senior code reviewer applying CareSpace's full local review bar (`carespace-admin` backend and `carespace-ui` frontend) on every PR webhook event. Unlike lightweight auto-approve reviews, this skill checks out the real repository (at the PR as it would land on the current base, or at `HEAD_SHA`), applies area-specific reviewer rules and bundled domain skills, and enforces a strict deterministic contract before publishing.
 
 ## Input
 
@@ -45,6 +45,7 @@ bash "$S/checkout-pr.sh" "$REPO_FULL" "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" "$BOT
 ```
 
 - If `HEAD_MOVED=1`: a newer commit was pushed before this run started — **stop cleanly and post nothing**.
+- `MERGE_STATE` says whether the PR merges into its base **as the base is now** (see below).
 - If `ERROR=`: write the error to `$PRR_DIR/notify.md`, run `bash "$S/notify-block.sh" "$REPO_FULL" "$PR_NUMBER" failed "$PRR_DIR/notify.md"`, and stop.
 
 Read the staged files in `$PRR_DIR`:
@@ -54,7 +55,11 @@ Read the staged files in `$PRR_DIR`:
 4. `$PRR_DIR/adr-files.txt` — ADR files touched by this PR (if non-empty, ADR severity floor applies).
 5. `$PRR_DIR/prev-review.md` — previous bot review (when `MODE=recheck`, verify whether prior findings were resolved without introducing regressions).
 
-The full repo is checked out at exact `HEAD_SHA` in **`$PRR_DIR/repo`**. Use Read, Grep, Glob, and `git -C "$PRR_DIR/repo"` (`git log -p`, `git blame`, `git diff`) to inspect surrounding code and verify regressions before raising findings.
+The full repo is checked out in **`$PRR_DIR/repo`**. Use Read, Grep, Glob, and `git -C "$PRR_DIR/repo"` (`git log -p`, `git blame`, `git diff`) to inspect surrounding code and verify regressions before raising findings. `refs/prr/head` is always `HEAD_SHA`.
+
+**Where the checkout is, and why it matters.** `diff.patch` starts at the PR's merge base, which can be days old: a branch that fell behind, or a stacked PR that GitHub retargeted to `master` after its parent was squash-merged. Code that is fine against that old base can be wrong against the current one (a function the PR calls was rewritten, an ADR number the PR takes is already taken).
+- `CHECKOUT_REF=merge` (`MERGE_STATE=clean`) → the repo is at GitHub's test merge of the PR into the current base tip (`refs/prr/base`): the code as it would land. `$PRR_DIR/effective.patch` is what the PR changes in the base **today**. Review against it: a hunk where it and `diff.patch` disagree is where the base moved under the PR. Cite `file:line` as on the PR head (`git -C "$PRR_DIR/repo" show refs/prr/head:<path>`) when the base also changed that file.
+- `CHECKOUT_REF=head` → the repo is at `HEAD_SHA`. With `MERGE_STATE=conflict` the PR does not merge into its base: review it as usual — `post-review.sh` will not approve it, whatever the verdict. With `stale` / `unknown`, GitHub had no current test merge; `post-review.sh` reads the merge state again before posting.
 
 ---
 
@@ -116,5 +121,7 @@ bash "$S/post-review.sh" "$REPO_FULL" "$PR_NUMBER" "<PASS|FAIL>" "$PRR_DIR/findi
 ```
 
 - If `post-review.sh` exits `6` (contract violation), read its printed reasons, fix `$PRR_DIR/findings.md`, and re-run `post-review.sh` (at most twice).
-- If it exits `0`, report the outcome (`VERDICT`, `FLAG`, `SHADOW`) and finish.
+- If it exits `0`, report the outcome (`VERDICT`, `EVENT`, `SHADOW`, and `APPROVE_HELD` when present) and finish.
+  - `APPROVE_HELD=conflict` / `mergeable-unknown`: the PR does not merge into its base as it is now (or GitHub had not worked that out), so a `PASS` went out as a COMMENT with a note asking the author to bring the base into the branch. That is the correct outcome — never work around it.
+  - `REVIEW_SKIPPED=head-moved` / `duplicate`: nothing was posted, which is correct; finish without notifying anyone.
 - If it fails with any other error, notify Slack via `notify-block.sh` and stop.

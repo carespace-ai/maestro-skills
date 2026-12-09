@@ -62,6 +62,11 @@ echo "$OUT" | grep -q '^DELTA_BASE=01c0ffee$' || fail "delta base is the latest 
 expect "sync, held approve (CI) still a clean read" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=ci ci=failure')")" RUN delta
 expect "sync, unread diff is not a base" "$(guard "$SYNC" "$(reviews APPROVED:APPROVE 'COMMENTED:APPROVE held=unread')")" RUN full
 expect "sync, UNREVIEWED is not a base" "$(guard "$SYNC" "$(reviews APPROVED:APPROVE COMMENTED:UNREVIEWED)")" RUN full
+# an approve held because the PR conflicted with its base read the PR against an
+# older base: the push that resolves the conflict gets a full review (carespace-admin#1562)
+expect "sync, approve held for a conflict is not a base" "$(guard "$SYNC" "$(reviews APPROVED:APPROVE 'COMMENTED:APPROVE held=conflict')")" RUN full
+expect "sync, approve held for unknown mergeability is not a base" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=mergeable-unknown')")" RUN full
+expect "sync, approve held for a human is still a base" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=human')")" RUN delta
 expect "opened never uses delta"  "$(guard "$(mutate pr-opened.json 'p["action"]="reopened"')" "$(reviews DISMISSED:APPROVE)")" RUN full
 expect "sync, dismissed without marker → re-review" "$(guard "$SYNC" "$(reviews DISMISSED)")" RUN full
 expect "sync, comment after block" "$(guard "$SYNC" "$(reviews CHANGES_REQUESTED COMMENTED)")" RUN recheck

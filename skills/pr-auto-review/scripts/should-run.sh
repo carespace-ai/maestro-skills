@@ -163,11 +163,14 @@ def latest_state(reviews):
 def delta_base(reviews):
     """SHA the latest bot review read and found clean, or "" — what a new push is
     diffed against. Only the latest marked review counts, and never one whose
-    approve was held because the diff could not be read."""
+    approve was held because the diff could not be read, or because the PR did
+    not merge into its base: that read was against an older base, so the code
+    already in the PR still has to be read against the base as it is now."""
     for r in reversed(reviews):
         m = re.search(r"maestro-pr-review sha=([0-9a-f]{7,40}) verdict=(\w+)([^>]*?)-->", r.get("body") or "")
         if m:
-            ok = m.group(2) == "APPROVE" and "held=unread" not in m.group(3)
+            ok = m.group(2) == "APPROVE" and not re.search(
+                r"\bheld=(unread|conflict|mergeable-unknown)(\s|$)", m.group(3))
             return m.group(1) if ok else ""
     return ""
 

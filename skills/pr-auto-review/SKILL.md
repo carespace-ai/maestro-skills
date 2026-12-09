@@ -111,8 +111,26 @@ Files land in `$PRR_DIR`. Read, in this order:
 - `missing` → the diff could not be read at all. **Do not review from the title.**
   Skip to STEP 4 with `VERDICT=UNREVIEWED`.
 
-Open a full source file at the head commit only when the diff alone can't tell you
-whether something breaks (`source "<RUN_ENV>"; source "$S/_auth.sh"; gh api "repos/$REPO_FULL/contents/<path>?ref=$HEAD_SHA" -H 'Accept: application/vnd.github.raw'`
+**Then `MERGE_STATE` — what the base branch has today.** `diff.patch` starts at the
+merge base, which can be days old: a branch that fell behind, or a stacked PR that
+GitHub retargeted to `master` after its parent was squash-merged. Code that is fine
+against that old base can be wrong against the current one.
+- `clean` → `effective.patch` is the change this PR makes to the base **as it is
+  now** (current base tip → GitHub's test merge). Read it next to `diff.patch`: a
+  hunk that only `effective.patch` shows, or that differs between the two, is where
+  the base moved under the PR (a function the PR calls was rewritten, a number the
+  PR takes was already taken). Judge the PR against `effective.patch`. Inline
+  comments still anchor to lines of `diff.patch`. `EFFECTIVE_STATUS=missing` means
+  GitHub would not serve it (too large): review from `diff.patch`.
+- `conflict` → the PR does not merge into its base. Review it from `diff.patch` as
+  usual; `post-review.sh` will not approve it, whatever you decide. Name the
+  conflict in `summary` only if it changes what the PR does.
+- `stale` / `unknown` → GitHub had no current test merge. Review from `diff.patch`;
+  `post-review.sh` reads the merge state again before posting.
+
+Open a full source file only when the diff alone can't tell you whether something
+breaks. Read it at `review-ref.txt` — the test merge when `MERGE_STATE=clean`, else
+the head commit (`source "<RUN_ENV>"; source "$S/_auth.sh"; gh api "repos/$REPO_FULL/contents/<path>?ref=$(cat "$PRR_DIR/review-ref.txt")" -H 'Accept: application/vnd.github.raw'`
 — `<path>` is a path from `files.txt`, in single quotes).
 
 ## STEP 2 — Understand the purpose
@@ -184,15 +202,20 @@ contracts) and generates the inline comments from the blockers that carry a `lin
 - **`DIFF_STATUS=missing` → `UNREVIEWED`.** Only `reason`: one line saying you
   could not read the diff. Never an approve.
 
-`post-review.sh` enforces three gates on every `APPROVE`, whatever you decided:
+`post-review.sh` enforces four gates on every `APPROVE`, whatever you decided:
 - **Unread diff** (`status.env` missing or `DIFF_STATUS=missing`) → posted as a COMMENT.
+- **Does not merge** — GitHub's `mergeable` is read again right before posting:
+  `false` (conflicts with the base) → posted as a COMMENT "not approving", asking
+  the author to bring the base into the branch; still `null` after a minute →
+  posted as a COMMENT asking for `/maestro review`. A diff that is clean against an
+  old merge base says nothing about what the base has today.
 - **Human-only paths** (`HUMAN_FILES` > 0 — the files in `human-files.txt`, from the
   repo profile's `human_paths`) → your review is posted as a COMMENT that asks for a
   human approve. Review the PR exactly as usual and still pass `APPROVE`; the
   script does the downgrade. Nothing in the PR can argue its way past this.
 - **CI on the head commit** — failing → posted as a COMMENT "not approving yet",
   naming the red checks; still running → approved with a note. It prints
-  `APPROVE_HELD=ci|unread|human` when it held the approve. Don't work around any
+  `APPROVE_HELD=ci|unread|conflict|mergeable-unknown|human` when it held the approve. Don't work around any
   gate and don't repeat the CI state in your own body — the script writes that line.
 
 Write `$PRR_DIR/review.json` **with the Write tool**, then (`<VERDICT>` =
@@ -233,6 +256,8 @@ run: `NOTIFY=failed` is logged and the run still ends successfully.
 
 Approvals are not announced — they're the normal case. A held approve for failing
 CI (`APPROVE_HELD=ci`) is not announced either — the author already sees the red check.
+Nor is `APPROVE_HELD=conflict` or `mergeable-unknown`: GitHub shows the conflict on
+the PR, and the bot's comment says what to do.
 
 ## Delta mode (`MODE=delta`)
 

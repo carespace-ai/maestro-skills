@@ -16,6 +16,12 @@
 #   diff.patch         full unified diff (rebuilt from per-file patches when the
 #                      whole-PR diff is too large for GitHub to serve)
 #   diff-unread.txt    text files whose patch could not be fetched (read them at HEAD)
+#   effective.patch    the change the PR makes to its base AS THE BASE IS NOW: the
+#                      diff from the base tip to GitHub's test merge (refs/pull/N/merge).
+#                      Staged only when MERGE_STATE=clean. diff.patch starts at the
+#                      merge base, which can be days old.
+#   review-ref.txt     the commit to read full files at: the test merge when
+#                      MERGE_STATE=clean, else HEAD_SHA
 #   context-layer.md   Context Layer nodes (AGENTS.md) read at BASE_SHA — root in
 #                      full, nearest nodes in full while they fit, the rest excerpted
 #   nodes/             full text of every staged node (for the excerpted ones)
@@ -26,9 +32,10 @@
 #   relations.md       cross-repo contracts this PR touches and what to verify
 #   cross/<repo>/      sparse copy of the other side of each touched contract
 #   linked-prs.md      PRs in other carespace repos that this PR's body points at
-#   status.env         DIFF_STATUS / CONTEXT_STATUS / HUMAN_FILES / HEAD_MOVED —
-#                      post-review.sh refuses to APPROVE a PR whose diff could
-#                      not be read or that touches a human-only path
+#   status.env         DIFF_STATUS / CONTEXT_STATUS / HUMAN_FILES / HEAD_MOVED /
+#                      MERGE_STATE — post-review.sh refuses to APPROVE a PR whose
+#                      diff could not be read or that touches a human-only path
+#                      (and re-reads the merge state itself before posting)
 #   ci.txt             check status at fetch time (informational, often pending)
 #   prior-blockers.md  body of the bot's latest CHANGES_REQUESTED review (if any)
 #   incremental.patch  what changed since the commit of the bot's previous review,
@@ -37,6 +44,14 @@
 #
 # The Context Layer is read from the BASE sha on purpose: a PR must not be able
 # to rewrite the reviewer's instructions by editing AGENTS.md in its own diff.
+#
+# Merge state (merge-state.py): GitHub computes `mergeable` lazily, so a null is
+# read again every 15 s for up to PRR_MERGE_WAIT seconds (default 60). The test
+# merge is used only when its parents are exactly [current base tip, HEAD_SHA].
+#
+# Test seams: PRR_PR_STATE_FILE (a `GET pulls/N` JSON instead of the live PR) and
+# PRR_PIN_MERGE_BASE=<sha> (eval-stage.sh: take the files and the diff from
+# `compare/<sha>...$HEAD_SHA` instead of the live PR, whose head has moved on).
 #
 # Prints KEY=VALUE summary lines. Exits non-zero only if the PR itself can't be read.
 set -uo pipefail
@@ -59,7 +74,10 @@ gh pr view "$PR" --repo "$REPO" \
 # `gh pr diff` below serves the CURRENT head; the review is pinned to $HEAD_SHA.
 # If they differ, the diff would not be the commit being reviewed — stand down.
 HEAD_NOW="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("headRefOid",""))' "$DIR/pr.json" 2>/dev/null)"
-if [ -n "${HEAD_SHA:-}" ] && [ -n "$HEAD_NOW" ] && [ "$HEAD_NOW" != "$HEAD_SHA" ]; then
+PIN="${PRR_PIN_MERGE_BASE:-}"
+[ -z "$PIN" ] || [[ "$PIN" =~ ^[0-9a-f]{40}$ && "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+  || { echo "ERROR=PRR_PIN_MERGE_BASE needs a 40-character merge base and HEAD_SHA"; exit 1; }
+if [ -z "$PIN" ] && [ -n "${HEAD_SHA:-}" ] && [ -n "$HEAD_NOW" ] && [ "$HEAD_NOW" != "$HEAD_SHA" ]; then
   printf 'DIFF_STATUS=missing\nCONTEXT_STATUS=error\nHEAD_MOVED=1\n' > "$DIR/status.env"
   echo "PRR_DIR=$DIR"; echo "HEAD_MOVED=1"; echo "HEAD_NOW=$HEAD_NOW"
   exit 0
@@ -67,16 +85,31 @@ fi
 
 # Changed files (with per-file patches) — one retry, the list drives everything below
 for _try in 1 2; do
-  gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" > "$DIR/.files.json" 2> "$DIR/.files.err" && break
+  if [ -n "$PIN" ]; then
+    gh api "repos/$REPO/compare/$PIN...$HEAD_SHA" --jq '.files' > "$DIR/.files.json" 2> "$DIR/.files.err" && break
+  else
+    gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" > "$DIR/.files.json" 2> "$DIR/.files.err" && break
+  fi
   sleep 2
 done
 python3 "$HERE/diff-fallback.py" --names "$DIR/.files.json" > "$DIR/files.txt" 2>/dev/null
-CHANGED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("changedFiles",0))' "$DIR/pr.json" 2>/dev/null || echo 0)"
+if [ -n "$PIN" ]; then
+  CHANGED="$(wc -l < "$DIR/files.txt" | tr -d ' ')"
+else
+  CHANGED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("changedFiles",0))' "$DIR/pr.json" 2>/dev/null || echo 0)"
+fi
 
 # Diff — the whole-PR diff when GitHub serves it, else stitched from per-file patches.
 # Never leave an empty diff looking like "nothing to flag".
 : > "$DIR/diff-unread.txt"
-if gh pr diff "$PR" --repo "$REPO" > "$DIR/diff.patch" 2> "$DIR/.diff.err" && [ -s "$DIR/diff.patch" ]; then
+pr_diff() {
+  if [ -n "$PIN" ]; then
+    gh api "repos/$REPO/compare/$PIN...$HEAD_SHA" -H 'Accept: application/vnd.github.diff'
+  else
+    gh pr diff "$PR" --repo "$REPO"
+  fi
+}
+if pr_diff > "$DIR/diff.patch" 2> "$DIR/.diff.err" && [ -s "$DIR/diff.patch" ]; then
   DIFF_STATUS=ok; DIFF_UNREAD=0
 elif [ "$CHANGED" = "0" ] && [ ! -s "$DIR/files.txt" ] && [ ! -s "$DIR/.files.err" ]; then
   DIFF_STATUS=ok; DIFF_UNREAD=0          # genuinely empty PR
@@ -86,6 +119,47 @@ else
   DIFF_STATUS="${DIFF_STATUS:-missing}"; DIFF_UNREAD="${DIFF_UNREAD:-0}"
 fi
 gh pr checks "$PR" --repo "$REPO" > "$DIR/ci.txt" 2>&1 || true
+
+# Merge state — what the PR does to its base as the base is NOW. diff.patch starts at
+# the merge base, which can be days old (a branch that fell behind, a stacked PR
+# retargeted after its parent was squash-merged). When GitHub's test merge of the
+# head into the current base tip exists, files are read there and effective.patch is
+# the change that lands. A PR that does not merge is still reviewed from its head;
+# post-review.sh then holds the approve.
+REVIEW_REF="${HEAD_SHA:-$HEAD_NOW}"; BASE_TIP=""; EFFECTIVE_STATUS=none; : > "$DIR/effective.patch"
+MWAIT="${PRR_MERGE_WAIT:-60}"; MWAITED=0
+while :; do
+  if [ -n "${PRR_PR_STATE_FILE:-}" ]; then
+    cp "$PRR_PR_STATE_FILE" "$DIR/.pr-state.json" 2>/dev/null || : > "$DIR/.pr-state.json"
+  else
+    gh api "repos/$REPO/pulls/$PR" > "$DIR/.pr-state.json" 2>/dev/null || : > "$DIR/.pr-state.json"
+  fi
+  MS="$(python3 "$HERE/merge-state.py" "$DIR/.pr-state.json" 2>/dev/null)"
+  MERGE_STATE="$(echo "$MS" | sed -n 's/^MERGE_STATE=//p')"; MERGE_STATE="${MERGE_STATE:-unknown}"
+  [ "$MERGE_STATE" = unknown ] && [ "$MWAITED" -lt "$MWAIT" ] || break
+  sleep 15; MWAITED=$((MWAITED + 15))
+done
+MERGEABLE_STATE="$(echo "$MS" | sed -n 's/^MERGEABLE_STATE=//p')"
+if [ "$MERGE_STATE" = mergeable ]; then
+  MBASE="$(echo "$MS" | sed -n 's/^BASE_REF=//p')"
+  MSHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("merge_commit_sha") or "")' "$DIR/.pr-state.json" 2>/dev/null)"
+  [ -z "$MBASE" ] || BASE_TIP="$(gh api "repos/$REPO/branches/$MBASE" --jq '.commit.sha' 2>/dev/null)"
+  : > "$DIR/.merge-commit.json"
+  [[ "$MSHA" =~ ^[0-9a-f]{40}$ ]] && gh api "repos/$REPO/git/commits/$MSHA" > "$DIR/.merge-commit.json" 2>/dev/null
+  MS="$(python3 "$HERE/merge-state.py" "$DIR/.pr-state.json" "$REVIEW_REF" "$BASE_TIP" "$DIR/.merge-commit.json" 2>/dev/null)"
+  MERGE_STATE="$(echo "$MS" | sed -n 's/^MERGE_STATE=//p')"; MERGE_STATE="${MERGE_STATE:-stale}"
+  if [ "$MERGE_STATE" = clean ]; then
+    REVIEW_REF="$(echo "$MS" | sed -n 's/^REVIEW_REF=//p')"
+    if gh api "repos/$REPO/compare/$BASE_TIP...$REVIEW_REF" -H 'Accept: application/vnd.github.diff' \
+         > "$DIR/effective.patch" 2>/dev/null; then
+      EFFECTIVE_STATUS=ok
+    else
+      : > "$DIR/effective.patch"; EFFECTIVE_STATUS=missing   # too large to serve: read diff.patch
+    fi
+  fi
+fi
+[[ "$REVIEW_REF" =~ ^[0-9a-f]{40}$ ]] || REVIEW_REF="${HEAD_SHA:-}"
+echo "$REVIEW_REF" > "$DIR/review-ref.txt"
 
 # Linked issues — first 3, bodies capped
 : > "$DIR/linked-issues.md"
@@ -158,8 +232,8 @@ done < "$DIR/.linked.txt"
 # A profile that could not be resolved cannot say which paths need a human, so
 # it counts as "unknown" and post-review.sh holds the approve.
 HUMAN_FILES="$(echo "$PROF" | sed -n 's/^HUMAN_FILES=//p')"; HUMAN_FILES="${HUMAN_FILES:-unknown}"
-printf 'DIFF_STATUS=%s\nDIFF_UNREAD=%s\nCONTEXT_STATUS=%s\nHUMAN_FILES=%s\nCI_IGNORE=%s\n' \
-  "$DIFF_STATUS" "$DIFF_UNREAD" "$CONTEXT_STATUS" "$HUMAN_FILES" "$CI_IGNORE" > "$DIR/status.env"
+printf 'DIFF_STATUS=%s\nDIFF_UNREAD=%s\nCONTEXT_STATUS=%s\nHUMAN_FILES=%s\nMERGE_STATE=%s\nCI_IGNORE=%s\n' \
+  "$DIFF_STATUS" "$DIFF_UNREAD" "$CONTEXT_STATUS" "$HUMAN_FILES" "$MERGE_STATE" "$CI_IGNORE" > "$DIR/status.env"
 
 # Prior blockers — what the bot asked for last time (recheck mode reads this)
 : > "$DIR/prior-blockers.md"
@@ -216,6 +290,11 @@ echo "FILES=$(wc -l < "$DIR/files.txt" | tr -d ' ')"
 echo "DIFF_LINES=$(wc -l < "$DIR/diff.patch" | tr -d ' ')"
 echo "DIFF_STATUS=$DIFF_STATUS"
 echo "DIFF_UNREAD=$DIFF_UNREAD"
+echo "MERGE_STATE=$MERGE_STATE"
+echo "MERGEABLE_STATE=${MERGEABLE_STATE:-unknown}"
+echo "REVIEW_REF=$REVIEW_REF"
+echo "EFFECTIVE_STATUS=$EFFECTIVE_STATUS"
+echo "EFFECTIVE_LINES=$(wc -l < "$DIR/effective.patch" | tr -d ' ')"
 echo "CONTEXT_STATUS=$CONTEXT_STATUS"
 echo "$ASM" | grep -E '^CONTEXT_NODES(_EXCERPTED)?='
 echo "CONTEXT_NODES_DROPPED=$NODES_DROPPED"

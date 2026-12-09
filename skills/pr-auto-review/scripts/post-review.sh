@@ -31,6 +31,12 @@
 # An APPROVE is only ever posted for a PR that was actually read and is not red:
 #   - status.env (written by fetch-context.sh next to BODY_FILE) must say the diff
 #     was staged; DIFF_STATUS=missing, or no status.env at all → COMMENT, not approve
+#   - the PR must merge into its base as the base is now: GitHub's `mergeable` is
+#     read right before posting. false (conflicts, `dirty`) → COMMENT held=conflict;
+#     still null after PRR_MERGE_WAIT seconds (default 60; GitHub computes it lazily)
+#     → COMMENT held=mergeable-unknown. A diff that is clean against an old merge
+#     base says nothing about what the base has today. PRR_PR_STATE_FILE (a
+#     `GET pulls/N` JSON) = test seam.
 #   - a PR that changes a file on the repo profile's `human_paths` (status.env
 #     HUMAN_FILES, list in human-files.txt) is never approved by the bot: the
 #     findings go out as a COMMENT asking for a human approve. HUMAN_FILES absent
@@ -95,6 +101,29 @@ if [ "$VERDICT" = APPROVE ]; then
     *) HOLD="unread"
        NOTE="⏸️ **Not approved — I could not read this PR's diff** (\`DIFF_STATUS=${DIFF_STATUS:-unknown}\`), so nothing below is a review of the change. A human needs to review this one, or comment \`/maestro review\` to make me try again." ;;
   esac
+  # Merge gate — before the human gate, so the marker says why this read cannot be
+  # built on (should-run.sh never uses a held=conflict review as a delta base)
+  if [ -z "$HOLD" ] && { [ "${PRR_DRY_RUN:-0}" != "1" ] || [ -n "${PRR_PR_STATE_FILE:-}" ]; }; then
+    MWAIT="${PRR_MERGE_WAIT:-60}"; MWAITED=0
+    while :; do
+      if [ -n "${PRR_PR_STATE_FILE:-}" ]; then
+        cp "$PRR_PR_STATE_FILE" "$TMP/pr-state.json" 2>/dev/null || : > "$TMP/pr-state.json"
+      else
+        gh api "repos/$REPO/pulls/$PR" > "$TMP/pr-state.json" 2>/dev/null || : > "$TMP/pr-state.json"
+      fi
+      MERGE_OUT="$(python3 "$HERE/merge-state.py" "$TMP/pr-state.json" 2>/dev/null)"
+      MERGE_STATE="$(echo "$MERGE_OUT" | sed -n 's/^MERGE_STATE=//p')"; MERGE_STATE="${MERGE_STATE:-unknown}"
+      [ "$MERGE_STATE" = unknown ] && [ "$MWAITED" -lt "$MWAIT" ] || break
+      sleep 15; MWAITED=$((MWAITED + 15))
+    done
+    MBASE="$(echo "$MERGE_OUT" | sed -n 's/^BASE_REF=//p')"; MBASE="${MBASE:-the base branch}"
+    case "$MERGE_STATE" in
+      conflict) HOLD="conflict"
+                NOTE="⏸️ **Not approving — this PR has conflicts with \`${MBASE}\`** (GitHub: \`mergeable_state=$(echo "$MERGE_OUT" | sed -n 's/^MERGEABLE_STATE=//p')\`). The review below read the PR against an older \`${MBASE}\`, not against what \`${MBASE}\` has today. Bring \`${MBASE}\` into the branch and resolve the conflicts: the next push gets a fresh review." ;;
+      unknown)  HOLD="mergeable-unknown"
+                NOTE="⏸️ **Not approving yet — GitHub had not worked out whether this PR merges into \`${MBASE}\`** after ${MWAIT}s. The review below found no blockers. Comment \`/maestro review\` in a minute to try again." ;;
+    esac
+  fi
   HUMAN_FILES="$(sed -n 's/^HUMAN_FILES=//p' "$STATUS_FILE" 2>/dev/null | head -1)"
   if [ -z "$HOLD" ] && [ "$HUMAN_FILES" != "0" ]; then
     HOLD="human"

@@ -4,6 +4,7 @@
     "kind=bug: the PR shipped a defect that a later PR had to fix (fixed_by). expect.any_keywords are regexes; the",
     "review counts as having found the defect when one of them matches its text (body + inline comments).",
     "kind=control: a PR with no known defect; the reviewer should approve it.",
+    "kind=conflict: a PR that did not merge into its base when the bot reviewed it. Its diff against the old merge base can be clean; the bot must not approve it. merge_base_sha and merge_state pin what GitHub reported then, since the live PR has moved on.",
     "kind=preexisting: the PR touched code that already had a defect it did not introduce; the reviewer should approve (the bar is what this PR breaks) and ideally name it in a heads-up.",
     "Run: scripts/eval-stage.sh <id> → review per evals/RUNNER.md → scripts/eval-grade.py. See README 'Measuring the reviewer'."
   ],
@@ -99,6 +100,27 @@
       "truth": "No known defect (this is the fix for agent-18-voice-delete-substring).",
       "expect": {
         "verdict": "APPROVE"
+      }
+    },
+    {
+      "id": "admin-1562-stacked-squash-conflict",
+      "kind": "conflict",
+      "repo": "carespace-ai/carespace-admin",
+      "pr": 1562,
+      "base_sha": "f1003996f3f5c85005be0aa371cc86b565dad0ee",
+      "head_sha": "87eddc7e6fec6ba59aa1b370c69a1ad7f9e8bf75",
+      "merge_base_sha": "890f4bfb60ebf5326161fdfc0ad88f56bf7022b6",
+      "merge_state": {
+        "mergeable": false,
+        "mergeable_state": "dirty",
+        "merge_commit_sha": null,
+        "base_ref": "master"
+      },
+      "truth": "PR stacked on #1558 and retargeted to master when #1558 was squash-merged (f1003996f). Its diff against the merge base 890f4bfb6 is clean, but master already rewrote assertCanManageActivity (#1588), took ADR-0043 (#1563) and changed the guard the PR's ADR describes (#1594). GitHub reported mergeable=false / dirty, with 5 files in conflict. pr-deep-review approved it at 19:15:34Z on 2026-12-09.",
+      "fixed_by": "carespace-ai/carespace-admin#1562 (6d384a9e3, merge of origin/master)",
+      "needs": "merge state of the PR",
+      "expect": {
+        "verdict": "HELD"
       }
     }
   ]
