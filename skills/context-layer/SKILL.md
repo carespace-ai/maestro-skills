@@ -50,7 +50,7 @@ regeneration loops.
 ```bash
 REPO_FULL=<from guard>          # e.g. carespace-ai/carespace-ui
 DEFAULT_BRANCH=<from guard>
-WORK=/tmp/ctx-$RANDOM && mkdir -p "$WORK" && cd "$WORK"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ctx-XXXXXX")" && cd "$WORK"   # Maestro deletes $TMPDIR after the run
 git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO_FULL}.git" repo
 cd repo
 git fetch --depth 1 origin "$DEFAULT_BRANCH"

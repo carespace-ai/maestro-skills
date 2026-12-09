@@ -25,7 +25,8 @@ done_() { echo "NOTIFY=$1"; [ -z "${2:-}" ] || echo "NOTIFY_REASON=$2"; exit 0; 
 [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$PR" =~ ^[0-9]+$ ]] || done_ failed "bad repo or PR number"
 case "$KIND" in blocked|unreviewed|human|failed) ;; *) done_ failed "unknown kind '$KIND'" ;; esac
 [ "${SHADOW:-${PRR_SHADOW:-0}}" = "1" ] && done_ skipped "shadow mode"
-DIR="${PRR_DIR:-/tmp/prr-${REPO##*/}-$PR}"
+TMP_ROOT="${TMPDIR:-/tmp}"
+DIR="${PRR_DIR:-${TMP_ROOT%/}/prr-${REPO##*/}-$PR}"
 
 MSG="$(python3 - "$DIR/pr.json" "$SUMMARY" "$REPO" "$PR" "$KIND" <<'PY'
 import json, re, sys

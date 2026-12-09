@@ -9,7 +9,7 @@
 # printed and written to status.env, and post-review.sh then posts nothing — the
 # run of the newer push reviews the PR.
 #
-# Writes to $PRR_DIR (default /tmp/prr-<repo>-<pr>/):
+# Writes to $PRR_DIR (default ${TMPDIR:-/tmp}/prr-<repo>-<pr>/):
 #   pr.json            title, body, author, labels, size, head sha
 #   linked-issues.md   bodies of the issues the PR closes (the PR's purpose)
 #   files.txt          changed paths, one per line
@@ -44,7 +44,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/_auth.sh"
 
 REPO="${1:?REPO_FULL}"; PR="${2:?PR_NUMBER}"; BASE_SHA="${3:?BASE_SHA}"; BOT="${4:-}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIR="${PRR_DIR:-/tmp/prr-${REPO##*/}-$PR}"
+TMP_ROOT="${TMPDIR:-/tmp}"
+DIR="${PRR_DIR:-${TMP_ROOT%/}/prr-${REPO##*/}-$PR}"
 MAX_NODES="${PRR_MAX_NODES:-12}"        # nodes fetched per PR (budgets: context-assemble.py)
 rm -rf "$DIR"; mkdir -p "$DIR/nodes"
 # Fail closed: until the diff is staged, this PR counts as unreadable.

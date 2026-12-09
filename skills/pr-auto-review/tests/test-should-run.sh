@@ -101,7 +101,7 @@ RUN_ENV="$(echo "$OUT" | sed -n 's/^RUN_ENV=//p')"
 [ -f "$RUN_ENV" ] || fail "guard should print RUN_ENV"
 ( source "$RUN_ENV"
   [ "$DECISION" = RUN ] && [ "$MODE" = full ] && [ -n "$HEAD_SHA" ] && [ -d "$S" ] || exit 1
-  [ "$PRR_DIR" = "/tmp/prr-${REPO_FULL##*/}-$PR_NUMBER" ] || exit 1
+  T="${TMPDIR:-/tmp}"; [ "$PRR_DIR" = "${T%/}/prr-${REPO_FULL##*/}-$PR_NUMBER" ] || exit 1
   [ "$REASON" = "PR opened" ] ) || fail "run.env should carry the guard output, quoted"
 pass "run env sourced (values with spaces survive)"
 grep -q 'TITLE\|pwned' "$RUN_ENV" && fail "PR title must never reach run.env"; pass "PR title is not exported"
