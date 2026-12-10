@@ -47,6 +47,12 @@
 #     Still running → APPROVE with a note that the checks were not finished.
 #     Check names matching the repo profile's `ci_ignore` regex (status.env
 #     CI_IGNORE; env PRR_CI_IGNORE overrides) never count. PRR_CI_FILE = test seam.
+#   - a check run named in the repo profile's `ci_hold_while_running` (status.env
+#     CI_HOLD, a JSON list; env PRR_CI_HOLD overrides) that has not completed
+#     holds the approve at once, with no wait → COMMENT held=ci-running ("waiting
+#     for <check>"). When it completes it counts like any other check: the next
+#     review (the check's completion, see should-run.sh, or `/maestro review`)
+#     approves or holds for CI as usual.
 #
 # SHADOW=1 (or PRR_SHADOW=1) downgrades the event to COMMENT — shadow-mode rollout.
 # PRR_DRY_RUN=1 prints the payload instead of calling GitHub (tests).
@@ -96,6 +102,7 @@ if [ "$VERDICT" = APPROVE ]; then
   STATUS_FILE="$STAGE/status.env"
   DIFF_STATUS="$(sed -n 's/^DIFF_STATUS=//p' "$STATUS_FILE" 2>/dev/null | head -1)"
   [ -n "${PRR_CI_IGNORE:-}" ] || export PRR_CI_IGNORE="$(sed -n 's/^CI_IGNORE=//p' "$STATUS_FILE" 2>/dev/null | head -1)"
+  [ -n "${PRR_CI_HOLD:-}" ] || export PRR_CI_HOLD="$(sed -n 's/^CI_HOLD=//p' "$STATUS_FILE" 2>/dev/null | head -1)"
   case "$DIFF_STATUS" in
     ok|partial) ;;
     *) HOLD="unread"
@@ -150,9 +157,12 @@ if [ "$VERDICT" = APPROVE ] && [ -z "$HOLD" ] && { [ "${PRR_DRY_RUN:-0}" != "1" 
     sleep 15; WAITED=$((WAITED + 15))
   done
   CI_FAILED="$(echo "$CI_OUT" | sed -n 's/^CI_FAILED=//p')"; CI_PENDING="$(echo "$CI_OUT" | sed -n 's/^CI_PENDING=//p')"
+  CI_HELD="$(echo "$CI_OUT" | sed -n 's/^CI_HELD=//p')"
   case "$CI_STATE" in
     failure) HOLD="ci"
              NOTE="⏸️ **Not approving yet — CI is failing on this commit:** ${CI_FAILED}. The code review below found no blockers. Push a fix, or re-run CI and comment \`/maestro review\` when it is green." ;;
+    held)    HOLD="ci-running"
+             NOTE="⏳ **Not approving yet — waiting for ${CI_HELD}**, which this repo waits for before an approve. The code review below found no blockers. I review this commit again when it completes; if no new review comes a few minutes after that, comment \`/maestro review\`." ;;
     pending) NOTE="⏳ CI was still running when I posted this (${CI_PENDING}) — the approve covers the code, not the checks." ;;
     unknown) NOTE="⚠️ I could not read the CI status of this commit — the approve covers the code, not the checks." ;;
   esac

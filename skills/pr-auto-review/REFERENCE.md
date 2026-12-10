@@ -27,6 +27,9 @@ PR needs into `$PRR_DIR/profile.md` — you never read `stacks/` or `repos/` dir
    `https://<maestro>/api/v1/webhooks/<trigger-token>`, content type `application/json`,
    events **Pull requests** + **Issue comments** only. The token URL is the only auth on
    this endpoint (no HMAC) — treat it as a secret.
+   **Check runs** too, only on a repo whose profile has `ci_hold_while_running`, and only
+   once the Maestro backend drops every other `check_run` at the door (README › Not built
+   yet): each CI job sends two, and without the filter each one starts a run.
 4. **Label** `maestro:override` in each repo (optional; `/maestro approve` works without it).
    Like the comment, the label only counts when the person adding it has write access.
 
@@ -41,6 +44,7 @@ touches a human-only path, or moved under the reviewer:
 | CI failing on the head commit | COMMENT — "not approving yet", red checks named | push a fix, or re-run CI + `/maestro review` |
 | PR changes a `human_paths` file (or the profile could not be resolved) | COMMENT — the review, plus "a human approve is needed" | a human approve |
 | PR head is no longer the commit under review | nothing | the newer push's run reviews it |
+| A `ci_hold_while_running` check still running | COMMENT — "waiting for <check>" (`held=ci-running`), at once | the check's completion (should-run.sh `check_run`, once wired), or `/maestro review` |
 | CI still running after `PRR_CI_WAIT` s | APPROVE + "CI was still running" note | — |
 | CI unreadable (API error) | APPROVE + "could not read CI" note | — |
 
@@ -48,6 +52,7 @@ touches a human-only path, or moved under the reviewer:
 |---------|---------|---------|
 | `PRR_CI_WAIT` | `60` | seconds to wait for running checks before posting (keep under the Bash tool timeout) |
 | `PRR_CI_IGNORE` | repo profile `ci_ignore` | regex of check / status names that never hold an approve (preview deploys, advisory jobs) |
+| `PRR_CI_HOLD` | repo profile `ci_hold_while_running` | JSON list of check-run names that hold the approve while they run |
 | `PRR_ROOT_CAP` | `60000` | chars of the root Context Layer node inlined before it is condensed |
 | `PRR_CONTEXT_BUDGET` | `60000` | chars of nested nodes inlined in full; the rest are excerpted |
 | `PRR_NODE_EXCERPT` | `8000` | chars of priority sections kept per excerpted node |

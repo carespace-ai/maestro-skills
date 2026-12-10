@@ -67,6 +67,7 @@ expect "sync, UNREVIEWED is not a base" "$(guard "$SYNC" "$(reviews APPROVED:APP
 expect "sync, approve held for a conflict is not a base" "$(guard "$SYNC" "$(reviews APPROVED:APPROVE 'COMMENTED:APPROVE held=conflict')")" RUN full
 expect "sync, approve held for unknown mergeability is not a base" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=mergeable-unknown')")" RUN full
 expect "sync, approve held for a human is still a base" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=human')")" RUN delta
+expect "sync, approve held for a running check is still a base" "$(guard "$SYNC" "$(reviews 'COMMENTED:APPROVE held=ci-running ci=held')")" RUN delta
 expect "opened never uses delta"  "$(guard "$(mutate pr-opened.json 'p["action"]="reopened"')" "$(reviews DISMISSED:APPROVE)")" RUN full
 expect "sync, dismissed without marker → re-review" "$(guard "$SYNC" "$(reviews DISMISSED)")" RUN full
 expect "sync, comment after block" "$(guard "$SYNC" "$(reviews CHANGES_REQUESTED COMMENTED)")" RUN recheck
@@ -93,6 +94,22 @@ DRAFT="$(mktemp)"; python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); 
 expect "/maestro review on draft" "$(PRR_PERMISSION=write PRR_PR_FILE="$DRAFT" guard "$REVIEW")" SKIP
 OUT="$(PRR_PERMISSION=write PRR_PR_FILE="$PRF" guard "$REVIEW")"
 echo "$OUT" | grep -q '^HEAD_SHA=aaaaaaa' || fail "/maestro review should report HEAD_SHA"; pass "/maestro review reports head"
+
+# check_run — a completed "QA evidence" from the QA App asks for a fresh review of the head
+CR='p.clear(); p.update({"action": "completed", "repository": {"full_name": "carespace-ai/carespace-mobile"}, "sender": {"login": "carespace-qa-evidence[bot]"}, "check_run": {"name": "QA evidence", "head_sha": "aaaaaaa1111111111111111111111111111111aa", "app": {"slug": "carespace-qa-evidence"}, "pull_requests": [{"number": 42}]}})'
+CHECK="$(mutate pr-opened.json "$CR")"
+expect "check_run QA evidence completed → full" "$(PRR_PR_FILE="$PRF" guard "$CHECK")" RUN full
+expect "check_run, head already reviewed → still runs" "$(PRR_PR_FILE="$PRF" guard "$CHECK" "$DUP")" RUN full
+expect "check_run, blocked PR → recheck" "$(PRR_PR_FILE="$PRF" guard "$CHECK" "$BLOCKED")" RUN recheck
+expect "check_run created"        "$(PRR_PR_FILE="$PRF" guard "$(mutate pr-opened.json "$CR; p['action']='created'")")" SKIP
+expect "another check completed"  "$(PRR_PR_FILE="$PRF" guard "$(mutate pr-opened.json "$CR; p['check_run']['name']='Format · Analyze · Test'")")" SKIP
+expect "QA evidence from another app" "$(PRR_PR_FILE="$PRF" guard "$(mutate pr-opened.json "$CR; p['check_run']['app']={'slug': 'github-actions'}")")" SKIP
+expect "check_run on no PR (a fork)" "$(PRR_PR_FILE="$PRF" guard "$(mutate pr-opened.json "$CR; p['check_run']['pull_requests']=[]")")" SKIP
+expect "check_run on an older head" "$(PRR_PR_FILE="$PRF" guard "$(mutate pr-opened.json "$CR; p['check_run']['head_sha']='ccccccc'")")" SKIP
+expect "check_run on a draft"     "$(PRR_PR_FILE="$DRAFT" guard "$CHECK")" SKIP
+OUT="$(PRR_PR_FILE="$PRF" guard "$CHECK")"
+echo "$OUT" | grep -q '^CHECK_RUN=QA evidence$' && echo "$OUT" | grep -q '^ACTION=rereview$' || fail "check_run should report the check and rereview (got: $OUT)"; pass "check_run reports the check"
+expect "neither event"            "$(guard '{"action":"completed","repository":{"full_name":"o/r"},"workflow_run":{}}')" SKIP
 
 # override — label
 LABEL='p["action"]="labeled"; p["label"]={"name":"maestro:override"}; p["sender"]={"login":"lead-carol"}'

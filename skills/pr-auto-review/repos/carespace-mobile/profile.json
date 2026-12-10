@@ -18,5 +18,6 @@
     {"glob": ".github/workflows/**", "why": "CI, release and store pipelines"}
   ],
   "human_paths": [".github/workflows/**"],
-  "ci_ignore": ""
+  "ci_ignore": "",
+  "ci_hold_while_running": ["QA evidence"]
 }

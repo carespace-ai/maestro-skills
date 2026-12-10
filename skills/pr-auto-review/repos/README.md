@@ -26,6 +26,7 @@ rules it is reviewed by. Architecture and conventions stay in the repo's own
 | `risk_paths` | `[{glob, why}]` — a changed file matching one is listed for the reviewer to read in full, however large the PR |
 | `human_paths` | `[glob]` — a PR that changes a matching file is never approved by the bot: it posts its findings as a comment and asks for a human approve. Keep it short (every entry reintroduces waiting); `[]` opts out |
 | `ci_ignore` | regex of check names that must never hold an approve (flaky or advisory jobs); empty = every check counts |
+| `ci_hold_while_running` | `[check-run name]` — exact names whose check run holds the approve at once while it has not completed (no CI wait), then counts like any other check. carespace-mobile: `["QA evidence"]`. Never also matched by `ci_ignore`; `[]` or absent = none |
 
 Globs: `**` crosses directories, `*` and `?` stay inside one path segment.
 

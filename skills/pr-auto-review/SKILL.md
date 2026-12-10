@@ -17,7 +17,7 @@ approach are intentional. You are not here to make the code look like yours.
 ## Input
 
 Maestro sets **`$CLAUDEHUB_INPUT_KWARGS`** to the GitHub webhook body
-(`pull_request` or `issue_comment` event) merged over the trigger's defaults.
+(`pull_request`, `issue_comment` or `check_run` event) merged over the trigger's defaults.
 Reviewer identity: if the Maestro secrets `PRR_APP_ID` + `PRR_APP_PRIVATE_KEY` exist, the
 skill reviews as the **GitHub App** (`<slug>[bot]`, token minted by `app-token.sh`);
 otherwise as the owner of `GITHUB_TOKEN`. Either way the guard resolves `BOT_LOGIN`,
@@ -214,8 +214,10 @@ contracts) and generates the inline comments from the blockers that carry a `lin
   human approve. Review the PR exactly as usual and still pass `APPROVE`; the
   script does the downgrade. Nothing in the PR can argue its way past this.
 - **CI on the head commit** — failing → posted as a COMMENT "not approving yet",
-  naming the red checks; still running → approved with a note. It prints
-  `APPROVE_HELD=ci|unread|conflict|mergeable-unknown|human` when it held the approve. Don't work around any
+  naming the red checks; a check the profile's `ci_hold_while_running` names still
+  running → posted as a COMMENT "waiting for" it; anything else still running →
+  approved with a note. It prints
+  `APPROVE_HELD=ci|ci-running|unread|conflict|mergeable-unknown|human` when it held the approve. Don't work around any
   gate and don't repeat the CI state in your own body — the script writes that line.
 
 Write `$PRR_DIR/review.json` **with the Write tool**, then (`<VERDICT>` =
@@ -306,8 +308,9 @@ new code.
 ## Re-review on request (`ACTION=rereview`)
 
 Someone with write access commented `/maestro review` — usually after re-running a
-red CI, or after an unreadable diff. The guard already routed it to `full` or
-`recheck`; just run that mode on the current head. Nothing special to say about it.
+red CI, or after an unreadable diff — or a check the bot waits for ("QA evidence")
+completed on the head. The guard already routed it to `full` or `recheck`; just run
+that mode on the current head. Nothing special to say about it.
 
 ## Override mode (`MODE=override`)
 
