@@ -8,5 +8,6 @@
     {"glob": "{{path glob}}", "why": "{{what breaks if this goes wrong}}"}
   ],
   "human_paths": [".github/workflows/**"],
-  "ci_ignore": ""
+  "ci_ignore": "",
+  "ci_hold_while_running": []
 }

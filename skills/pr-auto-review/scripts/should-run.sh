@@ -26,6 +26,12 @@
 # bot held its approve for failing CI or an unreadable diff. It runs the same
 # guards as a PR event and routes to full or recheck.
 #
+# A `check_run` delivery does the same, with no comment, when a check the bot
+# waits for completes on the PR's current head: today "QA evidence" from the
+# App `carespace-qa-evidence` (REREVIEW_CHECKS below; post-review.sh holds the
+# approve while a check the repo profile's `ci_hold_while_running` names runs).
+# Every other check_run, and one whose PR has moved on, is skipped.
+#
 # The inbound token webhook carries no X-GitHub-Event header, so the event type
 # is inferred from the payload shape. Parsing is python3 (always in the Maestro
 # image) — do NOT rely on jq. The skip guards (release-please, bots, own PRs,
@@ -41,7 +47,7 @@
 #
 # Test seams (no network): PRR_BOT_LOGIN, PRR_REVIEWS_FILE (JSON list of PR
 # reviews), PRR_PERMISSION (commenter's repo permission), PRR_PR_FILE (the PR
-# object fetched for a `/maestro review` comment).
+# object fetched for a `/maestro review` comment or a completed check run).
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_auth.sh"
 export PRR_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -123,6 +129,11 @@ allow = p.get("prr_repos") or []
 if allow and repo_full not in allow and repo_full.split("/")[-1] not in allow:
     skip(f"repo not in prr_repos allowlist ({repo_full})")
 
+# The checks whose completion is a review request: check-run name → the App
+# that must have sent it. The Maestro backend's door filter has to pass the same
+# completed check_run and drop every other one: change one, change the other.
+REREVIEW_CHECKS = {"QA evidence": "carespace-qa-evidence"}
+
 # ── Event shape ──────────────────────────────────────────────────────────────
 if "pull_request" in p:
     event, pr = "pull_request", p["pull_request"]
@@ -130,8 +141,10 @@ elif "comment" in p and "issue" in p:
     event, pr = "issue_comment", None
     if not (p["issue"].get("pull_request")):
         skip("comment is on an issue, not a PR")
+elif "check_run" in p:
+    event, pr = "check_run", None
 else:
-    skip("payload is neither a pull_request nor an issue_comment event")
+    skip("payload is neither a pull_request, an issue_comment nor a check_run event")
 
 try:
     bot = os.environ.get("PRR_BOT_LOGIN") or gh_api("user").get("login", "")
@@ -216,6 +229,32 @@ if event == "issue_comment":
         skip(f"cannot read PR for /maestro review ({e})")
     action, forced = "rereview", True
     out(ACTION=action, REQUESTED_BY=commenter)
+
+# ── A check the bot waits for completed ──────────────────────────────────────
+if event == "check_run":
+    cr = p.get("check_run") or {}
+    name = cr.get("name") or ""
+    slug = (cr.get("app") or {}).get("slug") or ""
+    if action != "completed":
+        skip(f"check_run {action!r} is not a completion")
+    if name not in REREVIEW_CHECKS or REREVIEW_CHECKS[name] != slug:
+        skip(f"check run {name!r} from {slug or 'no app'!r} is not one the bot waits for")
+    prs = cr.get("pull_requests") or []
+    number = (prs[0] or {}).get("number") if prs else None
+    if not number:
+        skip(f"{name} ran on no PR of {repo_full} (a fork's head, or no open PR)")
+    out(PR_NUMBER=number, CHECK_RUN=name)
+    # the payload's PR stub has no author, labels or draft flag: load the PR and
+    # fall through to the pull_request guards below
+    try:
+        f = os.environ.get("PRR_PR_FILE")
+        pr = json.load(open(f)) if f else gh_api(f"repos/{repo_full}/pulls/{number}")
+    except Exception as e:
+        skip(f"cannot read PR for the completed {name} ({e})")
+    if not cr.get("head_sha") or (pr.get("head") or {}).get("sha") != cr["head_sha"]:
+        skip(f"{name} completed on {(cr.get('head_sha') or '?')[:7]}, no longer the PR's head")
+    action, forced = "rereview", True
+    out(ACTION=action)
 
 # ── pull_request events ──────────────────────────────────────────────────────
 number = pr.get("number") or p.get("number")

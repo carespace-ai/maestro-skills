@@ -56,6 +56,35 @@ P="$(PRR_CI_IGNORE='^preview' ci '{"check_runs":[{"name":"preview deploy","statu
 P="$(ci '{"check_runs":[{"name":"old","status":"completed","conclusion":"cancelled"}],"statuses":[{"context":"deploy","state":"error"}]}')"
 [ "$(echo "$P" | field event)" = COMMENT ] || fail "commit status error must hold"; pass "legacy status error → COMMENT"
 
+# ── ci_hold_while_running: a check the repo waits for holds the approve while it runs
+HOLD='["QA evidence"]'
+P="$(PRR_CI_HOLD="$HOLD" ci '{"check_runs":[{"name":"QA evidence","status":"queued","conclusion":null},{"name":"test","status":"completed","conclusion":"success"}]}')"
+[ "$(echo "$P" | field event)" = COMMENT ] || fail "a running held check must not approve"; pass "held check running → COMMENT"
+echo "$P" | field body | grep -q "verdict=APPROVE held=ci-running ci=held" || fail "held marker"; pass "held marker"
+echo "$P" | field body | grep -q "waiting for QA evidence" || fail "held note names the check"; pass "held note names the check"
+P="$(PRR_CI_HOLD="$HOLD" ci '{"check_runs":[{"name":"QA evidence","status":"in_progress"},{"name":"test","status":"completed","conclusion":"failure"}]}')"
+echo "$P" | field body | grep -q "verdict=APPROVE held=ci ci=failure" || fail "a failure wins over a held check"; pass "failure wins over a running held check"
+for c in success neutral cancelled skipped; do
+  P="$(PRR_CI_HOLD="$HOLD" ci "{\"check_runs\":[{\"name\":\"QA evidence\",\"status\":\"completed\",\"conclusion\":\"$c\"}]}")"
+  [ "$(echo "$P" | field event)" = APPROVE ] || fail "completed held check ($c) must not hold"
+done; pass "held check completed success / neutral / cancelled / skipped → APPROVE"
+P="$(PRR_CI_HOLD="$HOLD" ci '{"check_runs":[{"name":"QA evidence","status":"completed","conclusion":"failure"}]}')"
+echo "$P" | field body | grep -q "verdict=APPROVE held=ci ci=failure" || fail "a failed held check holds as CI"; pass "held check failed → held=ci"
+P="$(PRR_CI_HOLD="$HOLD" ci '{"check_runs":[{"name":"QA evidence (old)","status":"in_progress"}]}')"
+[ "$(echo "$P" | field event)" = APPROVE ] || fail "only the exact name holds"; pass "hold matches the exact name only"
+P="$(PRR_CI_HOLD="$HOLD" ci '{"check_runs":[],"statuses":[{"context":"QA evidence","state":"pending"}]}')"
+[ "$(echo "$P" | field event)" = APPROVE ] || fail "a commit status is not a check run"; pass "hold reads check runs only"
+P="$(ci '{"check_runs":[{"name":"QA evidence","status":"in_progress"}]}')"
+echo "$P" | field body | grep -q "CI was still running" || fail "no hold list → ordinary pending"; pass "no hold list → ordinary pending"
+P="$(PRR_CI_HOLD='not json' ci '{"check_runs":[{"name":"QA evidence","status":"in_progress"}]}')"
+[ "$(echo "$P" | field event)" = APPROVE ] || fail "an unreadable hold list holds nothing"; pass "unreadable hold list → no hold"
+echo '{"check_runs":[{"name":"QA evidence","status":"queued"}]}' > "$T/ci.json"; S0=$SECONDS
+PRR_CI_HOLD="$HOLD" PRR_CI_WAIT=60 PRR_CI_FILE="$T/ci.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 $SHA APPROVE "$T/body.md" > /dev/null
+[ $((SECONDS - S0)) -lt 10 ] || fail "a running held check must not wait PRR_CI_WAIT"; pass "held check: no CI wait"
+H3="$(mktemp -d)"; cp "$T/body.md" "$H3/body.md"; printf 'DIFF_STATUS=ok\nHUMAN_FILES=0\nCI_HOLD=["QA evidence"]\n' > "$H3/status.env"
+P="$(PRR_CI_WAIT=0 PRR_CI_FILE="$T/ci.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 $SHA APPROVE "$H3/body.md")"
+echo "$P" | field body | grep -q "held=ci-running" || fail "status.env CI_HOLD must reach the gate"; pass "status.env CI_HOLD reaches the gate"
+
 # ── Merge gate: an approve needs a PR that merges into its base as the base is now
 merge() { echo "$1" > "$T/pr-state.json"; PRR_MERGE_WAIT=0 PRR_PR_STATE_FILE="$T/pr-state.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 $SHA "${2:-APPROVE}" "$T/body.md"; }
 # carespace-admin#1562: the webhook payload already said mergeable=false / dirty

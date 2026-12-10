@@ -80,7 +80,7 @@ dismissed on push is not an override: the new head gets a full review.
 ## How a run works
 
 ```
-GitHub webhook (pull_request / issue_comment)
+GitHub webhook (pull_request / issue_comment / check_run "QA evidence")
       │
       ▼
 Maestro trigger ── prr_repos allowlist ──▶ skill run
@@ -271,6 +271,7 @@ merge for that repo.
 | How a repo is reviewed | `repos/<repo>/` |
 | Contracts between repos | `relations.json` |
 | CI checks that never hold an approve | `ci_ignore` in the repo's `profile.json` |
+| CI checks that hold the approve while they run | `ci_hold_while_running` in the repo's `profile.json` |
 | Paths that always need a human approve | `human_paths` in the repo's `profile.json` |
 | Context budgets and CI wait | Env vars, listed in `REFERENCE.md` |
 
@@ -364,6 +365,8 @@ The reviewer must not open `cases.json`; it holds the answers.
   not start a full run just to skip: open as `carespace-ai/maestro#10`, not
   deployed. It repeats the payload-only skip rules of `scripts/should-run.sh`,
   so a change to those rules (a new reviewed action, a new author rule) has to
-  be made in both places.
+  be made in both places. That includes the `check_run` rule: the door must pass
+  a completed "QA evidence" from the App `carespace-qa-evidence` and drop every
+  other `check_run`, before `check_run` is added to a repo's hook.
 - Running the eval set on a schedule. `eval-run.sh` runs it with one command,
   but someone has to start it.

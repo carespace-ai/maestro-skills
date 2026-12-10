@@ -50,6 +50,26 @@ echo '{"check_runs":[{"name":"preview deploy","status":"completed","conclusion":
 P="$(PRR_RAW_BODY=1 PRR_CI_WAIT=0 PRR_CI_FILE="$B/ci.json" PRR_DRY_RUN=1 bash "$SCRIPTS/post-review.sh" o/r 1 abc APPROVE "$B/review.md")"
 echo "$P" | grep -q '"event": "APPROVE"' || fail "profile ci_ignore should keep the approve (got: $P)"; pass "profile ci_ignore reaches the approve gate"
 
+# ci_hold_while_running — from the profile to status.env's CI_HOLD
+OUT="$(resolve carespace-mobile lib/features/home/home_page.dart)"
+[ "$(kv "$OUT" CI_HOLD)" = '["QA evidence"]' ] || fail "carespace-mobile holds for QA evidence (got: $OUT)"; pass "profile ci_hold_while_running → CI_HOLD"
+OUT="$(resolve carespace-agent src/a.py)"
+[ -z "$(kv "$OUT" CI_HOLD)" ] || fail "no hold list → empty CI_HOLD (got: $OUT)"; pass "no hold list → empty CI_HOLD"
+python3 - "$SCRIPTS" <<'PY' || fail "validate-registry: ci_hold_while_running rules"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("vr", sys.argv[1] + "/validate-registry.py")
+vr = importlib.util.module_from_spec(spec); sys.path.insert(0, sys.argv[1]); spec.loader.exec_module(vr)
+real = vr.load_profile("carespace-mobile")
+def errs(**over):
+    vr.load_profile = lambda repo: {**real, **over}
+    return vr.check("carespace-mobile", vr.stack_names())
+assert errs() == [], errs()
+assert any("never hold" in e for e in errs(ci_ignore="^QA")), errs(ci_ignore="^QA")
+assert any("list of check-run names" in e for e in errs(ci_hold_while_running="QA evidence"))
+assert any("list of check-run names" in e for e in errs(ci_hold_while_running=[""]))
+PY
+pass "validate-registry: hold names are a list and never ignored"
+
 # human_paths — files the bot never approves on its own
 OUT="$(resolve carespace-mobile lib/features/home/home_page.dart .github/workflows/ci.yml)"
 [ "$(kv "$OUT" HUMAN_FILES)" = 1 ] && [ "$(cat "$T/human-files.txt")" = .github/workflows/ci.yml ] || fail "workflow change is human-only (got: $OUT)"; pass "human_paths: workflow change listed"

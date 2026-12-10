@@ -14,8 +14,9 @@ Picks what THIS PR needs from the registry and writes it where the skill reads i
 
 A repo without a profile still gets one: stacks guessed from the changed paths
 and the generic risk paths. Prints PROFILE / STACKS / RISK_FILES / HUMAN_FILES /
-CI_IGNORE.
+CI_IGNORE / CI_HOLD (the profile's `ci_hold_while_running`, a compact JSON list).
 """
+import json
 import os
 import sys
 
@@ -80,3 +81,5 @@ if __name__ == "__main__":
     print(f"RISK_FILES={len(risky)}")
     print(f"HUMAN_FILES={len(human)}")
     print(f"CI_IGNORE={(profile or {}).get('ci_ignore') or ''}")
+    hold = (profile or {}).get("ci_hold_while_running") or []
+    print(f"CI_HOLD={json.dumps(hold, separators=(',', ':')) if hold else ''}")

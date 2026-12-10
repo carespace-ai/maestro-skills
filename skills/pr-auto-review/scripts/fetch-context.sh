@@ -33,7 +33,7 @@
 #   cross/<repo>/      sparse copy of the other side of each touched contract
 #   linked-prs.md      PRs in other carespace repos that this PR's body points at
 #   status.env         DIFF_STATUS / CONTEXT_STATUS / HUMAN_FILES / HEAD_MOVED /
-#                      MERGE_STATE — post-review.sh refuses to APPROVE a PR whose
+#                      MERGE_STATE / CI_IGNORE / CI_HOLD — post-review.sh refuses to APPROVE a PR whose
 #                      diff could not be read or that touches a human-only path
 #                      (and re-reads the merge state itself before posting)
 #   ci.txt             check status at fetch time (informational, often pending)
@@ -199,8 +199,9 @@ ASM="$(python3 "$HERE/context-assemble.py" "$DIR/.nodes.tsv" "$DIR/context-layer
 
 # Review profile — repo notes + stack checklists + the risk files of this PR
 PROF="$(python3 "$HERE/resolve-profile.py" "$REPO" "$DIR/files.txt" "$DIR" 2>/dev/null)" \
-  || { PROF=$'PROFILE=error\nSTACKS=\nRISK_FILES=0\nCI_IGNORE='; : > "$DIR/profile.md"; : > "$DIR/risk-files.txt"; }
+  || { PROF=$'PROFILE=error\nSTACKS=\nRISK_FILES=0\nCI_IGNORE=\nCI_HOLD='; : > "$DIR/profile.md"; : > "$DIR/risk-files.txt"; }
 CI_IGNORE="$(echo "$PROF" | sed -n 's/^CI_IGNORE=//p')"
+CI_HOLD="$(echo "$PROF" | sed -n 's/^CI_HOLD=//p')"
 
 # Cross-repo contracts — which edges of relations.json this PR touches, then a
 # sparse copy of the other side so the check is done against real code
@@ -233,8 +234,8 @@ done < "$DIR/.linked.txt"
 # A profile that could not be resolved cannot say which paths need a human, so
 # it counts as "unknown" and post-review.sh holds the approve.
 HUMAN_FILES="$(echo "$PROF" | sed -n 's/^HUMAN_FILES=//p')"; HUMAN_FILES="${HUMAN_FILES:-unknown}"
-printf 'DIFF_STATUS=%s\nDIFF_UNREAD=%s\nCONTEXT_STATUS=%s\nHUMAN_FILES=%s\nMERGE_STATE=%s\nCI_IGNORE=%s\n' \
-  "$DIFF_STATUS" "$DIFF_UNREAD" "$CONTEXT_STATUS" "$HUMAN_FILES" "$MERGE_STATE" "$CI_IGNORE" > "$DIR/status.env"
+printf 'DIFF_STATUS=%s\nDIFF_UNREAD=%s\nCONTEXT_STATUS=%s\nHUMAN_FILES=%s\nMERGE_STATE=%s\nCI_IGNORE=%s\nCI_HOLD=%s\n' \
+  "$DIFF_STATUS" "$DIFF_UNREAD" "$CONTEXT_STATUS" "$HUMAN_FILES" "$MERGE_STATE" "$CI_IGNORE" "$CI_HOLD" > "$DIR/status.env"
 
 # Prior blockers — what the bot asked for last time (recheck mode reads this)
 : > "$DIR/prior-blockers.md"

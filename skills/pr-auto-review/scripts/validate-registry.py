@@ -48,7 +48,7 @@ def check_relations(profiled):
         unprofiled |= {r for r in (e.get("provider"), e.get("consumer")) if r and r not in profiled}
     return errs, unprofiled
 
-KEYS = {"repo", "default_branch", "stacks", "risk_paths", "human_paths", "ci_ignore"}
+KEYS = {"repo", "default_branch", "stacks", "risk_paths", "human_paths", "ci_ignore", "ci_hold_while_running"}
 SECTIONS = ["## What breaks here", "## Not a blocker here"]
 
 
@@ -88,11 +88,21 @@ def check(repo, stacks):
             glob_re(g)
         except re.error as e:
             errs.append(f"bad glob {g!r} ({e})")
+    ignore = None
     if p.get("ci_ignore"):
         try:
-            re.compile(p["ci_ignore"])
+            ignore = re.compile(p["ci_ignore"], re.I)
         except re.error as e:
             errs.append(f'"ci_ignore" is not a valid regex ({e})')
+    hold = p.get("ci_hold_while_running", [])
+    if not isinstance(hold, list) or not all(isinstance(n, str) and n for n in hold):
+        errs.append('"ci_hold_while_running" must be a list of check-run names')
+    else:
+        # ci-state.py drops an ignored check before it looks at the hold list,
+        # so a name both lists cover would never hold anything
+        for n in hold:
+            if ignore and ignore.search(n):
+                errs.append(f'"ci_hold_while_running" name {n!r} is matched by "ci_ignore", so it would never hold')
     notes = os.path.join(REPOS, repo, "review.md")
     if not os.path.isfile(notes):
         errs.append("missing review.md")
