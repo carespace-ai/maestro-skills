@@ -25,7 +25,8 @@ BASE_SHA="${3:?missing base-sha}"
 HEAD_SHA="${4:?missing head-sha}"
 BOT_LOGIN="${5:-}"
 
-PRR_DIR="${PRR_DIR:-/tmp/prdr-${REPO_FULL##*/}-${PR_NUMBER}}"
+TMP_ROOT="${TMPDIR:-/tmp}"
+PRR_DIR="${PRR_DIR:-${TMP_ROOT%/}/prdr-${REPO_FULL##*/}-${PR_NUMBER}}"
 mkdir -p "$PRR_DIR"
 REPO_DIR="$PRR_DIR/repo"
 

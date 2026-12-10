@@ -31,8 +31,9 @@ def finish():
     except Exception:
         ENV["SCRIPTS_SHA"] = ""
     if ENV.get("REPO_FULL") and ENV.get("PR_NUMBER"):
-        ENV["PRR_DIR"] = os.environ.get("PRR_DIR") or \
-            f"/tmp/prdr-{ENV['REPO_FULL'].split('/')[-1]}-{ENV['PR_NUMBER']}"
+        ENV["PRR_DIR"] = os.environ.get("PRR_DIR") or os.path.join(
+            os.environ.get("TMPDIR") or "/tmp",
+            f"prdr-{ENV['REPO_FULL'].split('/')[-1]}-{ENV['PR_NUMBER']}")
     home = os.environ.get("PRR_HOME") or os.path.expanduser("~/.prr")
     try:
         os.makedirs(home, mode=0o700, exist_ok=True)
